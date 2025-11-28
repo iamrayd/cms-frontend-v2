@@ -1,5 +1,5 @@
 import { Routes } from '@angular/router';
-import { AuthGuard } from './core/guards/auth-guard';
+import { AuthGuard, AdminGuard } from './core/guards/auth.guard';
 
 export const routes: Routes = [
   // ============= AUTH LAYOUT =============
@@ -43,13 +43,13 @@ export const routes: Routes = [
         pathMatch: 'full',
       },
 
-      // ---- HOME (dashboard) ----
+      // ---- HOME (dashboard) - All logged-in users ----
       {
         path: 'home',
         loadComponent: () => import('./home/home').then(m => m.Home),
       },
 
-      // ---- CONTENT (pages / posts / banners) ----
+      // ---- CONTENT (pages / posts / banners) - All logged-in users ----
       {
         path: 'content',
         loadComponent: () =>
@@ -78,20 +78,31 @@ export const routes: Routes = [
         ],
       },
 
-      // ---- ACTIVITY LOG (separate menu, same level as Home) ----
+      // ---- ACTIVITY LOG - All logged-in users ----
       {
         path: 'activity-log',
         loadComponent: () =>
           import('./activity-log/activity-log').then(
-            m => m.ActivityLogComponent
+            m => m.ActivityLogComponent   
           ),
       },
 
-      // ---- ARCHIVES PAGE (NEW) ----
       {
-        path: 'content/archives',
+        path: 'user-management',
         loadComponent: () =>
-          import('./archived/archive').then(m => m.ArchivesComponent), // ⭐ IMPORTANT: ./archived/archive (NO .component)
+          import('./user-management/user-management').then(
+            m => m.UserManagementComponent  
+          ),
+        canActivate: [AdminGuard] 
+      },
+
+      // ---- UNAUTHORIZED PAGE ----
+      {
+        path: 'unauthorized',
+        loadComponent: () =>
+          import('./features/unauthorized/unauthorized.component').then(
+            m => m.UnauthorizedComponent
+          ),
       },
     ],
   },

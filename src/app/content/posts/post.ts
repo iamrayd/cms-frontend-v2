@@ -2,9 +2,8 @@ import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute } from '@angular/router';
 
-import { AngularEditorModule, AngularEditorConfig } from '@kolkov/angular-editor';
+type PostStatus = 'published' | 'draft' | 'archived';
 
 interface Post {
   id?: string;
@@ -12,13 +11,13 @@ interface Post {
   slug: string;
   description: string;
   content: string;
-  status: string;
+  status: PostStatus;
 }
 
 @Component({
   selector: 'app-posts',
   standalone: true,
-  imports: [CommonModule, FormsModule, AngularEditorModule],
+  imports: [CommonModule, FormsModule],
   templateUrl: './post.html',
   styleUrls: ['./post.scss'],
 })
@@ -31,6 +30,7 @@ export class PostsComponent implements OnInit {
   isLoading = true;
   error: string | null = null;
 
+  // Modal states
   showNewModal = false;
   showEditModal = false;
   showPreviewModal = false;
@@ -41,41 +41,60 @@ export class PostsComponent implements OnInit {
   editPost: Post = this.emptyPost();
   previewPost: Post | null = null;
 
-  private pendingEditId: string | null = null;
-  highlightId: string | null = null;
-
-  editorConfig: AngularEditorConfig = {
-    editable: true,
-    spellcheck: true,
-    height: '250px',
-    enableToolbar: true,
-    showToolbar: true,
-    placeholder: 'Write the post content here...',
-    defaultParagraphSeparator: 'p',
-    fonts: [
-      { class: 'arial', name: 'Arial' },
-      { class: 'times-new-roman', name: 'Times New Roman' },
-      { class: 'calibri', name: 'Calibri' },
-      { class: 'comic-sans-ms', name: 'Comic Sans MS' },
-      { class: 'verdana', name: 'Verdana' },
-    ],
+  // Tag color mapping (same as original content)
+  readonly tagColorMap: Record<string, string> = {
+    '<h1>': 'tag-blue',
+    '<p>': 'tag-green',
+    '<a>': 'tag-red',
   };
 
   private readonly apiUrl = 'https://localhost:7090/api/Posts';
 
-  constructor(private http: HttpClient, private route: ActivatedRoute) {}
+  constructor(private http: HttpClient) {}
 
   ngOnInit(): void {
-    this.route.queryParamMap.subscribe(params => {
-      this.pendingEditId = params.get('editId');
-    });
-
     this.loadPosts();
   }
 
+  // ============================================
+  // HELPER METHODS
+  // ============================================
+
   private emptyPost(): Post {
-    return { title: '', slug: '', description: '', content: '', status: 'draft' };
+    return {
+      title: '',
+      slug: '',
+      description: '',
+      content: '',
+      status: 'draft',
+    };
   }
+
+  // Extract HTML tags from content (same logic as original)
+  extractTags(content: string): string[] {
+    if (!content) return [];
+    
+    const tags: Set<string> = new Set();
+    
+    // Check for common HTML tags
+    if (content.includes('<h1>') || content.includes('<h1 ')) tags.add('<h1>');
+    if (content.includes('<p>') || content.includes('<p ')) tags.add('<p>');
+    if (content.includes('<a>') || content.includes('<a ')) tags.add('<a>');
+    
+    return Array.from(tags);
+  }
+
+  tagClass(tag: string): string {
+    return this.tagColorMap[tag] ?? 'tag-neutral';
+  }
+
+  statusClass(status: string): string {
+    return `status-${status.toLowerCase()}`;
+  }
+
+  // ============================================
+  // DATA LOADING
+  // ============================================
 
   loadPosts(): void {
     this.isLoading = true;
@@ -85,14 +104,6 @@ export class PostsComponent implements OnInit {
         this.posts = data;
         this.filteredPosts = data;
         this.isLoading = false;
-
-        if (this.pendingEditId) {
-          const post = this.posts.find(x => x.id === this.pendingEditId);
-          if (post?.id) {
-            this.highlightId = post.id;
-            setTimeout(() => (this.highlightId = null), 1200);
-          }
-        }
       },
       error: err => {
         console.error(err);
@@ -102,16 +113,24 @@ export class PostsComponent implements OnInit {
     });
   }
 
+  // ============================================
+  // SEARCH FUNCTIONALITY
+  // ============================================
+
   onSearchChange(): void {
-    const t = this.searchTerm.toLowerCase();
-    this.filteredPosts = this.posts.filter(
-      p =>
-        p.title?.toLowerCase().includes(t) ||
-        p.slug?.toLowerCase().includes(t) ||
-        p.description?.toLowerCase().includes(t) ||
-        this.stripHtml(p.content || '').toLowerCase().includes(t)
+    const query = this.searchTerm.trim().toLowerCase();
+
+    if (!query) {
+      this.filteredPosts = this.posts;
+      return;
+    }
+
+    this.filteredPosts = this.posts.filter(post =>
+      post.title.toLowerCase().startsWith(query)
     );
   }
+
+  // NEW POST MODAL
 
   openNewModal(): void {
     this.newPost = this.emptyPost();
@@ -123,13 +142,16 @@ export class PostsComponent implements OnInit {
   }
 
   saveNewPost(): void {
-    if (!this.newPost.title || !this.newPost.slug) return;
+    if (!this.newPost.title || !this.newPost.slug) {
+      alert('Title and slug are required.');
+      return;
+    }
 
     this.isSaving = true;
 
     this.http.post<Post>(this.apiUrl, this.newPost).subscribe({
       next: created => {
-        this.posts.unshift(created);
+        this.posts = [created, ...this.posts];
         this.filteredPosts = [...this.posts];
         this.isSaving = false;
         this.showNewModal = false;
@@ -137,9 +159,12 @@ export class PostsComponent implements OnInit {
       error: err => {
         console.error(err);
         this.isSaving = false;
+        alert('Failed to save post.');
       },
     });
   }
+
+  // EDIT POST MODAL
 
   openEditModal(post: Post): void {
     this.editPost = { ...post };
@@ -152,36 +177,30 @@ export class PostsComponent implements OnInit {
 
   saveEditPost(): void {
     if (!this.editPost.id) return;
+
     this.isSaving = true;
 
-    this.http.put(`${this.apiUrl}/${this.editPost.id}`, this.editPost).subscribe({
-      next: () => {
-        const idx = this.posts.findIndex(p => p.id === this.editPost.id);
-        if (idx !== -1) this.posts[idx] = { ...this.editPost };
-        this.filteredPosts = [...this.posts];
-        this.isSaving = false;
-        this.showEditModal = false;
-      },
-      error: err => {
-        console.error(err);
-        this.isSaving = false;
-      },
-    });
+    this.http
+      .put(`${this.apiUrl}/${this.editPost.id}`, this.editPost)
+      .subscribe({
+        next: () => {
+          const index = this.posts.findIndex(p => p.id === this.editPost.id);
+          if (index !== -1) {
+            this.posts[index] = { ...this.editPost };
+          }
+          this.filteredPosts = [...this.posts];
+          this.isSaving = false;
+          this.showEditModal = false;
+        },
+        error: err => {
+          console.error(err);
+          this.isSaving = false;
+          alert('Failed to update post.');
+        },
+      });
   }
 
-  deletePost(): void {
-    if (!this.editPost.id) return;
-    if (!confirm(`Delete post "${this.editPost.title}"?`)) return;
-
-    this.http.delete(`${this.apiUrl}/${this.editPost.id}`).subscribe({
-      next: () => {
-        this.posts = this.posts.filter(p => p.id !== this.editPost.id);
-        this.filteredPosts = [...this.posts];
-        this.showEditModal = false;
-      },
-      error: err => console.error(err),
-    });
-  }
+  // PREVIEW MODAL
 
   openPreview(post: Post): void {
     this.previewPost = post;
@@ -191,11 +210,5 @@ export class PostsComponent implements OnInit {
   closePreview(): void {
     this.previewPost = null;
     this.showPreviewModal = false;
-  }
-
-  stripHtml(html: string): string {
-    const d = document.createElement('div');
-    d.innerHTML = html || '';
-    return d.textContent || '';
   }
 }

@@ -3,6 +3,7 @@ import { RouterOutlet, RouterLink, RouterLinkActive } from '@angular/router';
 import { Header } from '../header/header';
 import { Footer } from '../footer/footer';
 import { CommonModule, NgClass } from '@angular/common';
+import { AuthService } from '../../core/services/auth.service';
 
 @Component({
   selector: 'app-main-layout',
@@ -20,7 +21,8 @@ import { CommonModule, NgClass } from '@angular/common';
   styleUrls: ['./main-layout.scss'],
 })
 export class MainLayoutComponent {
-  
+  constructor(public auth: AuthService) {}
+
   sidebarOpen = true; 
   isDesktopCollapsed = false;
 

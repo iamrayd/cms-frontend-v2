@@ -7,17 +7,18 @@ import { ActivatedRoute } from '@angular/router';
 // Angular Editor
 import { AngularEditorModule, AngularEditorConfig } from '@kolkov/angular-editor';
 
+type PageStatus = 'published' | 'draft' | 'archived';
+
 export interface Page {
   id?: string;
   title: string;
   slug: string;
-  description: string;
-  content: string;
-  status: string;      // draft | published
-
+  description?: string;
+  content?: string;
+  status: PageStatus;
   featuredImage?: string;
-  tags?: string;       // comma separated in UI
-  category?: string;   // Home, About Us, etc.
+  tags?: string | string[];       // support both formats
+  category?: string;
   publishDate?: string;
   author?: string;
 }
@@ -46,14 +47,14 @@ export class PagesComponent implements OnInit {
 
   newPage: Page = this.emptyPage();
   editPageObj: Page = this.emptyPage();
-  previewPage: Page | null = null;
+  currentPreviewPage: Page | null = null;
 
   private readonly apiUrl = 'https://localhost:7090/api/Pages';
 
-  // gikan sa ?editId= sa URL (Latest Activity)
+  // from ?editId= in URL (Latest Activity)
   private pendingEditId: string | null = null;
 
-  // para ma-assign ang animation sa sakto nga card
+  // for animation assignment to correct card
   highlightId: string | null = null;
 
   // MAIN PAGE / SECTION OPTIONS
@@ -65,6 +66,13 @@ export class PagesComponent implements OnInit {
     'Contact',
     'News'
   ];
+
+  // Tag color mapping (for HTML tags extracted from content)
+  readonly tagColorMap: Record<string, string> = {
+    '<h1>': 'tag-blue',
+    '<p>': 'tag-green',
+    '<a>': 'tag-red',
+  };
 
   // AngularEditor config
   editorConfig: AngularEditorConfig = {
@@ -93,7 +101,6 @@ export class PagesComponent implements OnInit {
 
     toolbarHiddenButtons: [
       [
-        // example: 'insertVideo', 'strikeThrough'
       ],
     ],
   };
@@ -104,7 +111,7 @@ export class PagesComponent implements OnInit {
   ) {}
 
   ngOnInit(): void {
-    // basaha ang ?editId= kung naa
+    // read ?editId= if present
     this.route.queryParamMap.subscribe(params => {
       this.pendingEditId = params.get('editId');
     });
@@ -127,24 +134,28 @@ export class PagesComponent implements OnInit {
     };
   }
 
-  // LOAD
+  // LOAD PAGES
+
   loadPages(): void {
     this.isLoading = true;
     this.error = null;
 
     this.http.get<Page[]>(this.apiUrl).subscribe({
       next: data => {
-        this.pages = data;
-        this.filteredPages = data;
+        console.log('Pages from API:', data);
+        
+        // Store pages as-is from API
+        this.pages = Array.isArray(data) ? data : [];
+        this.filteredPages = [...this.pages];
         this.isLoading = false;
 
-        // kung gikan sa Latest Activity, i-highlight lang ang card
+        // if coming from Latest Activity, highlight the card
         if (this.pendingEditId) {
           const p = this.pages.find(x => x.id === this.pendingEditId);
           if (p && p.id) {
             this.highlightId = p.id;
 
-            // tangtangon highlight after 1.2s
+            // remove highlight after 1.2s
             setTimeout(() => {
               this.highlightId = null;
             }, 1200);
@@ -152,7 +163,7 @@ export class PagesComponent implements OnInit {
         }
       },
       error: err => {
-        console.error(err);
+        console.error('Pages API error:', err);
         this.error = 'Failed to load pages.';
         this.isLoading = false;
       },
@@ -160,19 +171,26 @@ export class PagesComponent implements OnInit {
   }
 
   // SEARCH
+
   onSearchChange(): void {
-    const t = this.searchTerm.toLowerCase();
+    const query = this.searchTerm.toLowerCase().trim();
+
+    if (!query) {
+      this.filteredPages = [...this.pages];
+      return;
+    }
 
     this.filteredPages = this.pages.filter(p =>
-      (p.title || '').toLowerCase().includes(t) ||
-      (p.slug || '').toLowerCase().includes(t) ||
-      (p.description || '').toLowerCase().includes(t) ||
-      this.stripHtml(p.content || '').toLowerCase().includes(t) ||
-      (p.category || '').toLowerCase().includes(t)
+      (p.title || '').toLowerCase().includes(query) ||
+      (p.slug || '').toLowerCase().includes(query) ||
+      (p.description || '').toLowerCase().includes(query) ||
+      this.stripHtml(p.content || '').toLowerCase().includes(query) ||
+      (p.category || '').toLowerCase().includes(query)
     );
   }
 
-  // NEW PAGE
+  // NEW PAGE MODAL
+
   openNewModal(): void {
     this.newPage = this.emptyPage();
     this.showNewModal = true;
@@ -192,10 +210,13 @@ export class PagesComponent implements OnInit {
 
     const payload: any = {
       ...this.newPage,
-      tags: this.newPage.tags
+      tags: typeof this.newPage.tags === 'string'
         ? this.newPage.tags.split(',').map(t => t.trim()).filter(t => !!t)
-        : [],
+        : (this.newPage.tags || []),
     };
+
+    // Don't send id field (prevents "string" error)
+    delete payload.id;
 
     this.http.post<Page>(this.apiUrl, payload).subscribe({
       next: created => {
@@ -205,14 +226,17 @@ export class PagesComponent implements OnInit {
         this.showNewModal = false;
       },
       error: err => {
-        console.error(err);
+        console.error('Failed to save page:', err);
         this.isSaving = false;
         alert('Failed to save page.');
       },
     });
   }
 
-  // EDIT
+  // ============================================
+  // EDIT PAGE MODAL
+  // ============================================
+
   openEditModal(page: Page): void {
     const anyPage: any = page;
 
@@ -237,9 +261,9 @@ export class PagesComponent implements OnInit {
 
     const payload: any = {
       ...this.editPageObj,
-      tags: this.editPageObj.tags
+      tags: typeof this.editPageObj.tags === 'string'
         ? this.editPageObj.tags.split(',').map(t => t.trim()).filter(t => !!t)
-        : [],
+        : (this.editPageObj.tags || []),
     };
 
     this.http
@@ -247,31 +271,36 @@ export class PagesComponent implements OnInit {
       .subscribe({
         next: () => {
           const i = this.pages.findIndex(p => p.id === this.editPageObj.id);
-          if (i !== -1) this.pages[i] = { ...this.editPageObj };
+          if (i !== -1) {
+            this.pages[i] = { ...this.editPageObj };
+          }
+          
           this.filteredPages = [...this.pages];
           this.isSaving = false;
           this.showEditModal = false;
         },
         error: err => {
-          console.error(err);
+          console.error('Failed to update page:', err);
           this.isSaving = false;
           alert('Failed to update page.');
         },
       });
   }
 
-  // PREVIEW
+  // PREVIEW PAGE MODAL
+
   openPreview(page: Page): void {
-    this.previewPage = page;
+    this.currentPreviewPage = page;
     this.showPreviewModal = true;
   }
 
   closePreview(): void {
-    this.previewPage = null;
+    this.currentPreviewPage = null;
     this.showPreviewModal = false;
   }
 
-  // DELETE CURRENT EDITED PAGE
+  // DELETE PAGE
+
   deletePage(): void {
     if (!this.editPageObj.id) {
       return;
@@ -298,14 +327,41 @@ export class PagesComponent implements OnInit {
         this.showEditModal = false;
       },
       error: err => {
-        console.error(err);
+        console.error('Failed to delete page:', err);
         this.isSaving = false;
         alert('Failed to delete page.');
       },
     });
   }
 
-  // same as banner/posts
+  // HELPER METHODS
+
+  // Extract HTML tags from content (for tag display)
+  private extractTags(content: string): string[] {
+    const tags: Set<string> = new Set();
+    
+    // Check for common HTML tags
+    if (content.includes('<h1>') || content.includes('<h1 ')) tags.add('<h1>');
+    if (content.includes('<p>') || content.includes('<p ')) tags.add('<p>');
+    if (content.includes('<a>') || content.includes('<a ')) tags.add('<a>');
+    
+    return Array.from(tags);
+  }
+
+  // Get extracted tags for a specific page (used in template)
+  getExtractedTags(page: Page): string[] {
+    return this.extractTags(page.content || '');
+  }
+
+  tagClass(tag: string): string {
+    return this.tagColorMap[tag] ?? 'tag-neutral';
+  }
+
+  statusClass(status: PageStatus | string): string {
+    return `status-${status.toLowerCase()}`;
+  }
+
+  // Strip HTML tags for search and preview
   stripHtml(html: string): string {
     const div = document.createElement('div');
     div.innerHTML = html || '';

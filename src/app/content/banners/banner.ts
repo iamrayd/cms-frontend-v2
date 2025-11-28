@@ -9,11 +9,18 @@ import { MatInputModule } from '@angular/material/input';
 import { MatDatepickerModule } from '@angular/material/datepicker';
 import { MatNativeDateModule } from '@angular/material/core';
 
-// for ?editId=
-import { ActivatedRoute } from '@angular/router';
+type BannerStatus = 'published' | 'draft' | 'archived';
 
-// Angular Editor
-import { AngularEditorModule, AngularEditorConfig } from '@kolkov/angular-editor';
+interface Banner {
+  id: string;
+  title: string;
+  imageUrl: string;
+  status: BannerStatus;
+  link?: string;
+  publishAt: string;
+  expireAt: string;
+  content?: string;
+}
 
 @Component({
   selector: 'app-banners',
@@ -21,30 +28,34 @@ import { AngularEditorModule, AngularEditorConfig } from '@kolkov/angular-editor
   imports: [
     CommonModule,
     FormsModule,
-    AngularEditorModule,
     MatFormFieldModule,
     MatInputModule,
+    MatNativeDateModule,
     MatDatepickerModule,
-    MatNativeDateModule
   ],
   templateUrl: './banner.html',
   styleUrls: ['./banner.scss'],
 })
 export class BannersComponent implements OnInit {
-  banners: any[] = [];
+  banners: Banner[] = [];
   isLoading = true;
   error: string | null = null;
 
+  // Search functionality
+  searchTerm = '';
+
+  // Modal states
   showCreateModal = false;
   isSaving = false;
   isDeleting = false;
-
   editingBannerId: string | null = null;
 
+  // Preview modal
   showPreviewModal = false;
-  previewBanner: any | null = null;
+  previewBanner: Banner | null = null;
 
-  newBanner: any = {
+  // Form data
+  newBanner: Partial<Banner> = {
     title: '',
     imageUrl: '',
     status: 'draft',
@@ -54,101 +65,54 @@ export class BannersComponent implements OnInit {
     content: ''
   };
 
-  // highlight support
-  private pendingEditId: string | null = null;
-  highlightId: string | null = null;
-
-  editorConfig: AngularEditorConfig = {
-    editable: true,
-    spellcheck: true,
-    height: '250px',
-    minHeight: '0',
-    maxHeight: 'auto',
-    width: 'auto',
-    minWidth: '0',
-    enableToolbar: true,
-    showToolbar: true,
-    translate: 'no',
-    placeholder: 'Write the banner content here...',
-    defaultParagraphSeparator: 'p',
-    defaultFontName: 'Arial',
-    defaultFontSize: '3',
-    fonts: [
-      { class: 'arial', name: 'Arial' },
-      { class: 'times-new-roman', name: 'Times New Roman' },
-      { class: 'calibri', name: 'Calibri' },
-      { class: 'comic-sans-ms', name: 'Comic Sans MS' },
-      { class: 'verdana', name: 'Verdana' }
-    ],
-    toolbarHiddenButtons: [[]]
-  };
-
+  // Date/time controls for UI
   publishDate: Date | null = null;
-  publishTime = '09:00 AM';
+  publishTime: string = '09:00 AM';
 
   expireDate: Date | null = null;
-  expireTime = '05:00 PM';
+  expireTime: string = '05:00 PM';
 
   timeOptions: string[] = [];
 
   private apiUrl = 'https://localhost:7090/api/Banners';
 
-  constructor(
-    private http: HttpClient,
-    private route: ActivatedRoute
-  ) {}
+  constructor(private http: HttpClient) {}
 
   ngOnInit(): void {
     this.generateTimes();
-
-    this.route.queryParamMap.subscribe(params => {
-      this.pendingEditId = params.get('editId');
-    });
-
     this.loadBanners();
   }
 
-  generateTimes() {
-    const options: string[] = [];
+  // COMPUTED PROPERTIES
 
-    for (let h = 1; h <= 11; h++) {
-      const hh = h.toString().padStart(2, '0');
-      options.push(`${hh}:00 AM`);
+  get filteredBanners(): Banner[] {
+    const query = this.searchTerm.trim().toLowerCase();
+
+    if (!query) {
+      return this.banners;
     }
 
-    options.push('12:00 PM');
-
-    for (let h = 1; h <= 11; h++) {
-      const hh = h.toString().padStart(2, '0');
-      options.push(`${hh}:00 PM`);
-    }
-
-    options.push('12:00 AM');
-
-    this.timeOptions = options;
+    return this.banners.filter((banner) => {
+      return (
+        banner.title.toLowerCase().startsWith(query)
+      );
+    });
   }
 
-  onEditorFocus(event: any) {
-    if (event?.editor && event.editor.undoManager) {
-      event.editor.undoManager.clear();
-    }
-  }
+  // DATA LOADING
 
   loadBanners() {
-    this.http.get<any[]>(this.apiUrl).subscribe({
+    this.http.get<Banner[]>(this.apiUrl).subscribe({
       next: (data) => {
         const now = new Date();
-        this.banners = data.filter(b => !b.expireAt || new Date(b.expireAt) > now);
-        this.isLoading = false;
 
-        // apply highlight if navigated from Latest Activity
-        if (this.pendingEditId) {
-          const banner = this.banners.find(b => b.id === this.pendingEditId);
-          if (banner?.id) {
-            this.highlightId = banner.id;
-            setTimeout(() => { this.highlightId = null; }, 1200);
-          }
-        }
+        // Auto-hide expired banners
+        this.banners = data.filter(b => {
+          if (!b.expireAt) return true;
+          return new Date(b.expireAt) > now;
+        });
+
+        this.isLoading = false;
       },
       error: (err) => {
         console.error(err);
@@ -157,6 +121,8 @@ export class BannersComponent implements OnInit {
       }
     });
   }
+
+  // MODAL ACTIONS
 
   openCreateModal() {
     this.editingBannerId = null;
@@ -169,14 +135,16 @@ export class BannersComponent implements OnInit {
       expireAt: '',
       content: ''
     };
+
     this.publishDate = null;
     this.publishTime = '09:00 AM';
     this.expireDate = null;
     this.expireTime = '05:00 PM';
+
     this.showCreateModal = true;
   }
 
-  openEditModal(banner: any) {
+  openEditModal(banner: Banner) {
     this.editingBannerId = banner.id;
     this.newBanner = {
       title: banner.title,
@@ -215,42 +183,60 @@ export class BannersComponent implements OnInit {
     this.editingBannerId = null;
   }
 
+  openPreviewModal(banner: Banner) {
+    this.previewBanner = banner;
+    this.showPreviewModal = true;
+  }
+
+  closePreviewModal() {
+    this.showPreviewModal = false;
+    this.previewBanner = null;
+  }
+
+  // CRUD OPERATIONS
+
   saveBanner() {
     const publishIso = this.combineDateTime(this.publishDate, this.publishTime);
     const expireIso = this.combineDateTime(this.expireDate, this.expireTime);
 
     if (!this.newBanner.title || !this.newBanner.imageUrl || !publishIso || !expireIso) {
-      alert('Please fill in all required fields.');
+      alert('Please fill in title, image, publish date/time and expire date/time.');
       return;
     }
 
     this.newBanner.publishAt = publishIso;
     this.newBanner.expireAt = expireIso;
+
     this.isSaving = true;
 
+    // UPDATE
     if (this.editingBannerId) {
-      this.http.put(`${this.apiUrl}/${this.editingBannerId}`, this.newBanner).subscribe({
-        next: () => {
-          this.isSaving = false;
-          this.showCreateModal = false;
-          this.editingBannerId = null;
-          this.loadBanners();
-        },
-        error: () => {
-          this.isSaving = false;
-          alert('Failed to update banner.');
-        }
-      });
+      this.http.put(`${this.apiUrl}/${this.editingBannerId}`, this.newBanner)
+        .subscribe({
+          next: () => {
+            this.isSaving = false;
+            this.showCreateModal = false;
+            this.editingBannerId = null;
+            this.loadBanners();
+          },
+          error: (err) => {
+            console.error(err);
+            this.isSaving = false;
+            alert('Failed to update banner.');
+          }
+        });
       return;
     }
 
-    this.http.post<any>(this.apiUrl, this.newBanner).subscribe({
+    // CREATE
+    this.http.post<Banner>(this.apiUrl, this.newBanner).subscribe({
       next: (created) => {
         this.banners.unshift(created);
         this.isSaving = false;
         this.showCreateModal = false;
       },
-      error: () => {
+      error: (err) => {
+        console.error(err);
         this.isSaving = false;
         alert('Failed to save banner.');
       }
@@ -259,7 +245,9 @@ export class BannersComponent implements OnInit {
 
   deleteBanner() {
     if (!this.editingBannerId) return;
-    if (!confirm('Delete this banner?')) return;
+
+    const confirmed = confirm('Delete this banner? This cannot be undone.');
+    if (!confirmed) return;
 
     this.isDeleting = true;
 
@@ -270,22 +258,15 @@ export class BannersComponent implements OnInit {
         this.editingBannerId = null;
         this.loadBanners();
       },
-      error: () => {
+      error: (err) => {
+        console.error(err);
         this.isDeleting = false;
         alert('Failed to delete banner.');
       }
     });
   }
 
-  openPreviewModal(banner: any) {
-    this.previewBanner = banner;
-    this.showPreviewModal = true;
-  }
-
-  closePreviewModal() {
-    this.showPreviewModal = false;
-    this.previewBanner = null;
-  }
+  // HELPER METHODS
 
   stripHtml(html: string): string {
     const div = document.createElement('div');
@@ -293,19 +274,49 @@ export class BannersComponent implements OnInit {
     return div.textContent || div.innerText || '';
   }
 
-  getStatusClass(status: string | undefined): string {
-    return (status || '').toLowerCase() === 'published' ? 'published' : 'draft';
+  statusClass(status: string | undefined): string {
+    const s = (status || '').toLowerCase();
+    return `status-${s}`;
   }
 
+  // Generate list of times (12-hour format)
+  generateTimes() {
+    const options: string[] = [];
+
+    // 1 AM to 11 AM
+    for (let h = 1; h <= 11; h++) {
+      const hh = h.toString().padStart(2, '0');
+      options.push(`${hh}:00 AM`);
+    }
+
+    // 12 NOON
+    options.push('12:00 PM');
+
+    // 1 PM to 11 PM
+    for (let h = 1; h <= 11; h++) {
+      const hh = h.toString().padStart(2, '0');
+      options.push(`${hh}:00 PM`);
+    }
+
+    // 12 MIDNIGHT
+    options.push('12:00 AM');
+
+    this.timeOptions = options;
+  }
+
+  // Format Date object to 12-hour time string
   private formatTime12h(date: Date): string {
     let h = date.getHours();
     const m = date.getMinutes();
     const ampm = h >= 12 ? 'PM' : 'AM';
     h = h % 12;
     if (h === 0) h = 12;
-    return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')} ${ampm}`;
+    const hh = h.toString().padStart(2, '0');
+    const mm = m.toString().padStart(2, '0');
+    return `${hh}:${mm} ${ampm}`;
   }
 
+  // Combine date and time string into ISO string
   private combineDateTime(date: Date | null, time: string): string | null {
     if (!date || !time) return null;
 
@@ -318,6 +329,7 @@ export class BannersComponent implements OnInit {
 
     const result = new Date(date);
     result.setHours(hours, mm, 0, 0);
+
     return result.toISOString();
   }
 }
